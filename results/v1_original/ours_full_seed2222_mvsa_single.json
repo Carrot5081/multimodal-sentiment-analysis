@@ -1,0 +1,34 @@
+{
+  "config_name": "ours_full",
+  "seed": 2222,
+  "dataset": "mvsa_single",
+  "test_accuracy": 0.7074688796680498,
+  "test_f1_weighted": 0.7071028106279259,
+  "test_f1_macro": 0.7040812564987413,
+  "test_f1_per_class": [
+    0.6719367588932806,
+    0.6910112359550562,
+    0.7492957746478873
+  ],
+  "incongruence_subset_accuracy": 0.7074688796680498,
+  "confusion_matrix": [
+    [
+      85,
+      23,
+      14
+    ],
+    [
+      29,
+      123,
+      35
+    ],
+    [
+      17,
+      23,
+      133
+    ]
+  ],
+  "best_val_f1": 0.7185255451271431,
+  "epochs_trained": 12,
+  "timestamp": "2026-05-17T21:54:54"
+}

@@ -1,0 +1,38 @@
+experiment:
+  name: ours_full_clip_v2
+  seeds: [1111, 2222, 3333]
+
+data:
+  dataset: mvsa_single
+  image_root: data/images
+  train_json: data/processed/mvsa_single/train.json
+  val_json:   data/processed/mvsa_single/val.json
+  test_json:  data/processed/mvsa_single/test.json
+  max_length: 77
+  batch_size: 64
+  num_workers: 2
+
+model:
+  use_clip:       true
+  embed_dim:      512
+  use_text_only:  false
+  use_image_only: false
+  use_concat:     false
+  use_cross_attn: true
+  use_idm:        true
+  dropout: 0.3
+
+train:
+  max_epochs: 50
+  patience: 10
+  encoder_lr: 5.0e-6      # more conservative — preserves CLIP pre-trained alignment
+  head_lr: 2.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.15      # longer warmup for more stable start
+  grad_clip: 1.0
+  freeze_epochs: 3
+  label_smoothing: 0.1   # prevents overconfidence, stabilises across seeds
+
+paths:
+  checkpoint_dir: checkpoints/ours_full_clip_v2
+  results_dir: results

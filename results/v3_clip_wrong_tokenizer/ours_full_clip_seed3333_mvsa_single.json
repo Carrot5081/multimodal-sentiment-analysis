@@ -1,0 +1,34 @@
+{
+  "config_name": "ours_full_clip",
+  "seed": 3333,
+  "dataset": "mvsa_single",
+  "test_accuracy": 0.5622406639004149,
+  "test_f1_weighted": 0.5605575611176914,
+  "test_f1_macro": 0.558381287617583,
+  "test_f1_per_class": [
+    0.5344129554655871,
+    0.5459940652818991,
+    0.5947368421052631
+  ],
+  "incongruence_subset_accuracy": 0.5622406639004149,
+  "confusion_matrix": [
+    [
+      66,
+      20,
+      36
+    ],
+    [
+      37,
+      92,
+      58
+    ],
+    [
+      22,
+      38,
+      113
+    ]
+  ],
+  "best_val_f1": 0.5481436266730799,
+  "epochs_trained": 11,
+  "timestamp": "2026-05-17T23:29:57"
+}

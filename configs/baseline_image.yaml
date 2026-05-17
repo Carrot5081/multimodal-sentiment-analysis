@@ -1,0 +1,35 @@
+experiment:
+  name: baseline_image
+  seeds: [1111, 2222, 3333]
+
+data:
+  dataset: mvsa_single
+  image_root: data/images
+  train_json: data/processed/mvsa_single/train.json
+  val_json:   data/processed/mvsa_single/val.json
+  test_json:  data/processed/mvsa_single/test.json
+  max_length: 128
+  batch_size: 32
+  num_workers: 2
+
+model:
+  use_text_only:  false
+  use_image_only: true
+  use_concat:     false
+  use_cross_attn: false
+  use_idm:        false
+  dropout: 0.3
+
+train:
+  max_epochs: 20
+  patience: 3
+  encoder_lr: 2.0e-5
+  head_lr: 1.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  grad_clip: 1.0
+  freeze_epochs: 5
+
+paths:
+  checkpoint_dir: checkpoints/baseline_image
+  results_dir: results

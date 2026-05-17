@@ -1,0 +1,37 @@
+experiment:
+  name: ours_full_clip
+  seeds: [1111, 2222, 3333]
+
+data:
+  dataset: mvsa_single
+  image_root: data/images
+  train_json: data/processed/mvsa_single/train.json
+  val_json:   data/processed/mvsa_single/val.json
+  test_json:  data/processed/mvsa_single/test.json
+  max_length: 77          # CLIP tokenizer hard limit
+  batch_size: 64
+  num_workers: 2
+
+model:
+  use_clip:       true    # use CLIP encoders (pre-aligned feature spaces)
+  embed_dim:      512     # CLIP-ViT-B/16 output dimension
+  use_text_only:  false
+  use_image_only: false
+  use_concat:     false
+  use_cross_attn: true
+  use_idm:        true    # IDM now works correctly with aligned CLIP features
+  dropout: 0.3
+
+train:
+  max_epochs: 40
+  patience: 7
+  encoder_lr: 1.0e-5      # lower lr for CLIP to preserve pre-trained alignment
+  head_lr: 2.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  grad_clip: 1.0
+  freeze_epochs: 3
+
+paths:
+  checkpoint_dir: checkpoints/ours_full_clip
+  results_dir: results
