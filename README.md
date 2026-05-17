@@ -1,6 +1,8 @@
 # Multimodal Sentiment Analysis with Incongruence Detection Module
 
-> 图文多模态情感分析 · MVSA-Single · CLIP ViT-B/16 + CrossAttention + IDM
+**Language**: **English** | [中文](README.zh-CN.md)
+
+> Image-text multimodal sentiment analysis · MVSA-Single · CLIP ViT-B/16 + Cross-Attention + IDM
 
 [![Python](https://img.shields.io/badge/Python-3.10-blue)](https://python.org)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.1.2-orange)](https://pytorch.org)
@@ -9,195 +11,194 @@
 
 ---
 
-## 任务简介
+## Overview
 
-给定一张社交媒体图片和配套文字，判断其情感倾向：**正面（Positive） / 中性（Neutral） / 负面（Negative）**。
+Given a social media image and its accompanying text, classify the overall sentiment as **Positive / Neutral / Negative**.
 
-**为什么需要多模态？** 社交媒体帖子存在大量图文情感不一致（Incongruence）场景——例如文字写着"太棒了"，配图却是一幅令人沮丧的画面。这类讽刺（Sarcasm）和反讽（Irony）案例，单靠文字或图片都无法准确判断，必须联合建模两种模态。
+**Why multimodal?** Social media posts frequently exhibit image-text incongruence — for example, a caption reading "What a great day!" paired with a visually gloomy image. Such sarcasm and irony cases cannot be reliably resolved from either modality alone. Our model jointly encodes both and explicitly handles mismatches via the **Incongruence Detection Module (IDM)**.
 
 ---
 
-## 模型架构
+## Model Architecture
 
 ```
 Text  ──→  CLIP Text Encoder  ──→ [B, 512] ──┐
-           (openai/clip-vit-base-patch16)      ├──→ CrossAttentionFusion ──→ IDM ──→ Classifier ──→ 3类
+           (openai/clip-vit-base-patch16)      ├──→ CrossAttentionFusion ──→ IDM ──→ Classifier ──→ 3 classes
 Image ──→  CLIP Image Encoder ──→ [B, 512] ──┘
            (openai/clip-vit-base-patch16)
 ```
 
-### 核心组件
+### Key Components
 
-**① CLIP 编码器（Encoders）**
+**① CLIP Encoders**
 
-使用 CLIP（Contrastive Language-Image Pre-training，OpenAI）的文本塔和视觉塔作为双编码器。CLIP 以 4 亿图文对进行对比学习预训练，两个编码器的输出天然位于同一语义空间（Semantic Space），使得跨模态注意力和余弦相似度计算直接有效，无需额外对齐。
+We use the text tower and vision tower of CLIP (Contrastive Language-Image Pre-training, OpenAI), pre-trained on 400 million image-text pairs. The two encoders are jointly optimised via contrastive loss, so their outputs naturally reside in the **same semantic space** — enabling effective cross-attention and cosine similarity without any additional alignment.
 
-> 对比选型：BERT + ViT 分别独立预训练，特征空间不对齐，实验证明其 IDM 余弦门控失效（见实验迭代部分）。
+> Comparison: BERT + ViT encoders are trained independently. Their feature spaces are misaligned, which caused the IDM cosine gate to degenerate (see Experiment History below).
 
-**② 双向跨模态注意力融合（CrossAttentionFusion）**
+**② Bidirectional Cross-Attention Fusion**
 
 ```
-text_enhanced  = MHA(Q=text,  K=image, V=image)   # 文字查询图像
-image_enhanced = MHA(Q=image, K=text,  V=text)    # 图像查询文字
-fused = LayerNorm(concat(text_enhanced, image_enhanced))  → [B, 1024]
+text_enhanced  = MHA(Q=text,  K=image, V=image)   # text queries image
+image_enhanced = MHA(Q=image, K=text,  V=text)    # image queries text
+fused = LayerNorm(concat(text_enhanced, image_enhanced))  →  [B, 1024]
 ```
 
-8 个注意力头，Dropout=0.1。让两种模态相互补充，而非单向依赖。
+8 attention heads, dropout = 0.1. Each modality attends to the other, enabling symmetric cross-modal interaction.
 
-**③ 不一致检测模块（Incongruence Detection Module，IDM）— 核心创新**
+**③ Incongruence Detection Module (IDM) — Core Contribution**
 
 ```python
-# 投影到共享 256 维空间，L2 归一化后计算相似度
+# Project both features to a shared 256-dim L2-normalised space
 sim  = cosine_similarity(proj(text_feat), proj(image_feat))   # [B]
 gate = sigmoid(Linear(sim))                                    # [B, 1]
 
-# 差异特征经 MLP 生成修正向量，由门控调节强度
-diff       = |text_feat - image_feat|                          # [B, 512]
-correction = MLP(diff)                                         # [B, 1024]
+# Compute difference-based correction, scaled by the gate
+diff       = |text_feat - image_feat|          # [B, 512]
+correction = MLP(diff)                         # [B, 1024]
 output     = fused + gate * correction
 ```
 
-当图文情感一致时，`sim` 高，`gate` 小，修正弱；当图文不一致（讽刺/反讽）时，`sim` 低，`gate` 大，修正强。使用**投影空间**而非原始特征计算相似度，避免训练初期特征分布不稳定的问题。
+When text and image are **congruent** (high cosine similarity), the gate is small and the correction is suppressed. When they are **incongruent** (sarcasm/irony), the gate is large and the correction is amplified. The 256-dim projection space ensures stable similarity estimates during early training.
 
-**④ 分类头（Classifier Head）**
+**④ Classifier Head**
 
 ```
 Linear(1024, 512) → ReLU → Dropout(0.3) → Linear(512, 3)
 ```
 
-**⑤ 训练策略**
+**⑤ Training Strategy**
 
-- 前 3 个 Epoch 冻结（Freeze）CLIP 编码器，让融合层先稳定
-- Epoch 4 起全参数解冻（Unfreeze），编码器以更小学习率（1e-5）精细调整
-- 余弦退火 + 预热调度（Cosine Annealing with Warmup）
-- 类别加权交叉熵损失（Class-Weighted CrossEntropyLoss），应对类别不均衡
+- **Epochs 1–3**: CLIP encoders frozen; only fusion layer, IDM, and classifier are trained
+- **Epoch 4+**: Full fine-tuning; encoders use a smaller learning rate (1e-5) to preserve pre-trained alignment
+- **LR Schedule**: Cosine annealing with linear warmup (warmup ratio = 0.1)
+- **Loss**: Class-weighted cross-entropy to handle label imbalance
 
 ---
 
-## 数据集
+## Dataset
 
-**MVSA-Single**（Multi-View Sentiment Analysis Single）
+**MVSA-Single** (Multi-View Sentiment Analysis Single)
 
-| 指标 | 数值 |
+| Property | Value |
 |---|---|
-| 来源 | Twitter 真实社交媒体图文帖子 |
-| 有效样本 | 4,820 对 |
-| 训练 / 验证 / 测试 | 3,855 / 483 / 482（80/10/10，分层抽样） |
-| 类别分布（训练集） | 负面 973 · 中性 1,497 · 正面 1,385 |
-| 下载 | [Kaggle: vincemarcs/mvsasingle](https://www.kaggle.com/datasets/vincemarcs/mvsasingle) |
+| Source | Real Twitter image-text post pairs |
+| Valid samples | 4,820 pairs |
+| Train / Val / Test | 3,855 / 483 / 482 (80/10/10, stratified) |
+| Class distribution (train) | Negative 973 · Neutral 1,497 · Positive 1,385 |
+| Download | [Kaggle: vincemarcs/mvsasingle](https://www.kaggle.com/datasets/vincemarcs/mvsasingle) |
 
 ---
 
-## 实验结果
+## Results
 
-### 最终对比（3 Seed 均值 ± 标准差）
+### Final Comparison (mean ± std over 3 seeds)
 
-| 模型 | 编码器 | F1-Weighted | Accuracy | Incong-Acc |
+| Model | Encoder | F1-Weighted | Accuracy | Incong-Acc |
 |---|---|---|---|---|
 | Baseline: ViT-only | ViT-B/16 | 47.45% ± 0.94% | 47.51% | — |
 | Baseline: BERT-only | BERT-base | 73.64% ± 0.77% | 73.58% | — |
 | Baseline: Concat | BERT + ViT | 73.37% ± 1.53% | 73.31% | 73.31% |
-| Ours-base（无 IDM） | BERT + ViT | 74.70% ± 0.72% | 74.62% | 74.62% |
-| Ours-full（有 IDM） | BERT + ViT | 74.52% ± 0.73% | 74.55% | 74.55% |
-| Ours-base-CLIP（无 IDM） | CLIP ViT-B/16 | 73.01% ± 1.17% | 73.03% | 73.69% |
-| **Ours-full-CLIP（有 IDM）** | **CLIP ViT-B/16** | **75.05% ± 1.74%** | **74.97%** | **75.22%** |
+| Ours-base (no IDM) | BERT + ViT | 74.70% ± 0.72% | 74.62% | 74.62% |
+| Ours-full (+ IDM) | BERT + ViT | 74.52% ± 0.73% | 74.55% | 74.55% |
+| Ours-base-CLIP (no IDM) | CLIP ViT-B/16 | 73.01% ± 1.17% | 73.03% | 73.69% |
+| **Ours-full-CLIP (+ IDM)** | **CLIP ViT-B/16** | **75.05% ± 1.74%** | **74.97%** | **75.22%** |
 
-**最佳单次成绩（Seed 2222）：F1-Weighted = 76.69%**
+**Best single run (Seed 2222): F1-Weighted = 76.69%**
 
-![模型对比图](results/figures/fig1_model_comparison.png)
+![Model Comparison](results/figures/fig1_model_comparison.png)
 
-### 三个核心验证信号
+### Three Validation Signals
 
-| 信号 | 结果 |
+| Signal | Result |
 |---|---|
-| ours_full_clip > ours_base_clip | ✅ +2.04%，IDM 在 CLIP 特征空间中有效 |
-| ours_full_clip > BERT-only 基线 | ✅ +1.41%，多模态融合优于单模态 |
-| Incong-Acc ≠ 整体 Acc（CLIP 版） | ✅ 余弦门控正常工作，IDM 区分了不一致样本 |
+| ours_full_clip > ours_base_clip | ✅ +2.04% — IDM is effective in CLIP feature space |
+| ours_full_clip > BERT-only baseline | ✅ +1.41% — multimodal beats single-modal text |
+| Incong-Acc ≠ Overall Acc (CLIP) | ✅ Cosine gate works; IDM distinguishes incongruent samples |
 
-> **注**：BERT + ViT 版本的 Incong-Acc = 整体 Acc，说明特征空间未对齐时余弦相似度失去判别能力，IDM 门控退化为常数。换用 CLIP 后该问题消失。
+> **Note**: In the BERT + ViT variant, Incong-Acc equals Overall Acc — all test samples have cosine similarity < 0.3, meaning the gate degenerates to a constant in a misaligned feature space. Switching to CLIP eliminates this issue.
 
 ---
 
-## 实验迭代过程
+## Experiment History
 
-本项目经历了 5 轮系统性迭代，每一轮都有明确的技术动机和可测量的结论。
+The project underwent 5 systematic iterations, each with a clear technical motivation and measurable outcome.
 
-![迭代改进图](results/figures/fig2_iteration_progress.png)
+![Iteration Progress](results/figures/fig2_iteration_progress.png)
 
-| 版本 | 变化 | 关键结果 | 结论 |
+| Version | Change | F1-W (ours_full) | Finding |
 |---|---|---|---|
-| **V1** | BERT+ViT，patience=3，batch=32 | ours_full F1=72.31% | 早停过早，融合层未收敛 |
-| **V2** | patience=7，batch=64，IDM 投影修复 | ours_full F1=74.52% | 超过 BERT-only 基线，但 IDM 仍不显著 |
-| **V3** | 换 CLIP 编码器，**但 Tokenizer 未切换** | F1=53.14%（崩溃）| 多模态系统各组件必须配套 |
-| **V4** ⭐ | 修复 CLIPTokenizer，最优配置 | ours_full_clip F1=**75.05%** | 三个验证信号全部出现 |
-| **V5** | encoder_lr 过度降低 + label smoothing | F1=72.89%（退步）| 过度调参反而破坏 CLIP 预训练对齐 |
+| **V1** | BERT+ViT, patience=3, batch=32 | 72.31% | Early stopping too aggressive; fusion underfitted |
+| **V2** | patience=7, batch=64, IDM projection fix | 74.52% | Beats BERT-only baseline; IDM still marginal |
+| **V3** | CLIP encoders, **wrong tokenizer** | 53.14% 💥 | BertTokenizer fed to CLIP → text features are noise |
+| **V4** ⭐ | Fixed CLIPTokenizer | **75.05%** | All three validation signals satisfied |
+| **V5** | encoder_lr halved + label_smoothing=0.1 | 72.89% | Over-tuning destroyed CLIP pre-trained alignment |
 
-### V3 的关键教训
+### V3 Lesson: Tokenizer Mismatch
 
-`train.py` 中 Tokenizer 被硬编码为 `BertTokenizer`，换用 CLIP 编码器后未同步更新。结果：CLIP 文本模型接收到 BERT 词表 ID（0–30522），而 CLIP 词表共 49,408 个 token，两套系统完全不兼容，文本特征变为随机噪声，F1 从 75% 崩溃到 53%。这一案例清楚说明了多模态系统调试的复杂性。
+`train.py` had `BertTokenizer` hardcoded regardless of encoder backend. With CLIP's vocabulary of 49,408 tokens vs BERT's 30,522, feeding BERT token IDs into a CLIP text model produces entirely wrong embeddings. F1 collapsed from 75% to 53% — a clear demonstration of how a single misconfiguration can break a multimodal pipeline.
 
 ---
 
-## 可视化分析
+## Visualisations
 
-### 不一致子集分析
+### Incongruence Subset Analysis
 
-![不一致子集](results/figures/fig3_incongruence_analysis.png)
+![Incongruence Analysis](results/figures/fig3_incongruence_analysis.png)
 
-CLIP 版本中，不一致子集（Incong-Acc）与整体准确率出现分离，证明 IDM 真正识别并处理了图文情感不一致样本。
+In CLIP-based models, Incong-Acc separates from Overall Acc, confirming IDM correctly identifies and compensates incongruent samples.
 
-### 混淆矩阵（最优模型，Seed 2222）
+### Confusion Matrix (best model, Seed 2222)
 
-![混淆矩阵](results/figures/fig4_confusion_matrix.png)
+![Confusion Matrix](results/figures/fig4_confusion_matrix.png)
 
-负面与中性之间的混淆最多，符合 MVSA 数据集已知的标注难点。
+The most frequent confusion is between **Negative and Neutral**, a known annotation challenge in the MVSA dataset.
 
-### 训练曲线
+### Training Curves
 
-![训练曲线](results/figures/fig5_training_curves.png)
+![Training Curves](results/figures/fig5_training_curves.png)
 
-Epoch 3 处垂直虚线为编码器解冻节点，Loss 随后出现明显下降。CLIP 模型（红色）收敛速度快于 BERT+ViT（蓝色）。
+The vertical dashed line at Epoch 3 marks the encoder unfreeze point. CLIP (red) converges faster than BERT+ViT (blue), reflecting the benefit of pre-aligned features.
 
-### 特征空间（t-SNE）
+### Feature Space Visualisation (t-SNE)
 
 ![t-SNE](results/figures/fig7_tsne.png)
 
-CLIP 融合特征（左下，红框）的三类聚类清晰度优于 BERT+ViT 融合特征（右下），在特征层面直接解释了性能差距的来源。
+CLIP fused features (bottom-left, red border) show cleaner class separation than BERT+ViT fused features (bottom-right), providing a feature-level explanation for the performance gap.
 
-### 注意力热力图（Grad-CAM）
+### Attention Heatmap (Grad-CAM)
 
 ![Grad-CAM](results/figures/fig6_gradcam.png)
 
-CLIP 视觉编码器在情感判断中聚焦于语义相关区域（人脸、画面主体），而非随机高亮背景。
+The CLIP vision encoder attends to semantically meaningful regions (faces, main subjects) rather than random background areas, confirming the model is not a black box.
 
 ---
 
-## 环境配置
+## Setup
 
 ```bash
 pip install -r requirements.txt
 ```
 
-主要依赖：`torch==2.1.2+cu121` · `transformers==4.38.2` · `gradio==4.21.0`
+Core dependencies: `torch==2.1.2+cu121` · `transformers==4.38.2` · `gradio==4.21.0`
 
 ---
 
-## 复现说明
+## Reproducing Results
 
-> ⚠️ 核心算法（IDM、模型组装、训练循环）不在本仓库中。以下为公开部分的使用说明。
+> ⚠️ The core algorithm (IDM, model assembly, training loop) is not included in this repository. The following scripts work with the provided result files.
 
 ```bash
-# 查看所有实验结果汇总
+# Print result summary table
 python scripts/summarise_results.py
 
-# 重新生成论文图表（需要 results/ 中的 JSON 文件）
+# Regenerate paper figures (requires results/*.json)
 python scripts/make_figures.py
-python scripts/make_advanced_figures.py  # 需要模型权重
 ```
 
 ---
 
-## 主要参考文献
+## References
 
 1. Niu, T. et al. "Sentiment Analysis on Multi-view Social Data." *MMM 2016.*
 2. Devlin, J. et al. "BERT: Pre-training of Deep Bidirectional Transformers." *NAACL 2019.*
@@ -210,4 +211,4 @@ python scripts/make_advanced_figures.py  # 需要模型权重
 
 ## License
 
-实验结果、配置文件与说明文档遵循 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)，允许非商业引用，请注明来源。核心算法实现不开源。
+Experimental results, configuration files, and documentation are released under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Core algorithm implementation is not open-sourced.
